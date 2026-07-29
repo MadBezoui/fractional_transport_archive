@@ -5,11 +5,11 @@ from model_builder import build_scenario_subproblem
 def run_progressive_hedging(tree, params, rho_PH=1.0, epsilon=1e-3, max_iter=20):
     scenarios = tree.scenarios
     
-    # Consensus
+    # Initialization by solving unaugmented subproblems
     y_bar = {k: 0.0 for k in params.K}
     eta_bar = 0.0
-    
     v_bar = {n.node_id: {} for n in tree.nodes}
+    
     # Initialize keys for each node
     for n in tree.nodes:
         nid = n.node_id
@@ -20,16 +20,41 @@ def run_progressive_hedging(tree, params, rho_PH=1.0, epsilon=1e-3, max_iter=20)
         for j in params.J:
             v_bar[nid][f"q_{j}"] = 0.0
             v_bar[nid][f"u_{j}"] = 0.0
-            v_bar[nid][f"z_{j}"] = 0.0
-            v_bar[nid][f"m_{j}"] = 0.0
         v_bar[nid]["b"] = 0.0
         v_bar[nid]["s"] = 0.0
         
-    # Multipliers
     mu_y = {s['omega']: {k: 0.0 for k in params.K} for s in scenarios}
     mu_eta = {s['omega']: 0.0 for s in scenarios}
-    
     mu_v = {s['omega']: {n.node_id: {k: 0.0 for k in v_bar[n.node_id]} for n in s['path']} for s in scenarios}
+
+    node_probs = {n.node_id: 0.0 for n in tree.nodes}
+    for omega_dict in scenarios:
+        for n in omega_dict['path']:
+            node_probs[n.node_id] += omega_dict['prob']
+            
+    # Iteration 0: Solve with rho_PH = 0
+    for omega_dict in scenarios:
+        omega = omega_dict['omega']
+        prob = omega_dict['prob']
+        model, y, x, r_var, q, u, z, m, b, s_var, eta, xi = build_scenario_subproblem(
+            omega_dict, params, y_bar, eta_bar, mu_y[omega], mu_eta[omega], v_bar, mu_v[omega], 0.0
+        )
+        model.solve(pulp.GUROBI(msg=False))
+        for k in params.K:
+            y_bar[k] += prob * pulp.value(y[k])
+        eta_bar += prob * pulp.value(eta)
+        for node in omega_dict['path']:
+            nid = node.node_id
+            weight = prob / node_probs[nid]
+            for i in params.I:
+                for j in params.J:
+                    for k in params.K:
+                        v_bar[nid][f"x_{i}_{j}_{k}"] += weight * pulp.value(x[i, j, k, nid])
+            for j in params.J:
+                v_bar[nid][f"q_{j}"] += weight * pulp.value(q[j, nid])
+                v_bar[nid][f"u_{j}"] += weight * pulp.value(u[j, nid])
+            v_bar[nid]["b"] += weight * pulp.value(b[nid])
+            v_bar[nid]["s"] += weight * pulp.value(s_var[nid])
     
     history = []
     
@@ -60,8 +85,6 @@ def run_progressive_hedging(tree, params, rho_PH=1.0, epsilon=1e-3, max_iter=20)
                 for j in params.J:
                     v_omega[omega][nid][f"q_{j}"] = pulp.value(q[j, nid])
                     v_omega[omega][nid][f"u_{j}"] = pulp.value(u[j, nid])
-                    v_omega[omega][nid][f"z_{j}"] = pulp.value(z[j, nid])
-                    v_omega[omega][nid][f"m_{j}"] = pulp.value(m[j, nid])
                 v_omega[omega][nid]["b"] = pulp.value(b[nid])
                 v_omega[omega][nid]["s"] = pulp.value(s_var[nid])
             
@@ -117,30 +140,32 @@ def run_progressive_hedging(tree, params, rho_PH=1.0, epsilon=1e-3, max_iter=20)
             
         r_nac = np.sqrt(r_nac)
         
-        r_proxy = 0.0
+        r_dual_sq = 0.0
         for k in params.K:
-            r_proxy += (rho_PH * (new_y_bar[k] - y_bar[k]))**2
-        r_proxy += (rho_PH * (new_eta_bar - eta_bar))**2
+            r_dual_sq += (new_y_bar[k] - y_bar[k])**2
+        r_dual_sq += (new_eta_bar - eta_bar)**2
         
         for nid in new_v_bar:
             for key in new_v_bar[nid]:
-                r_proxy += (rho_PH * (new_v_bar[nid][key] - v_bar[nid][key]))**2 * node_probs[nid]
+                r_dual_sq += (new_v_bar[nid][key] - v_bar[nid][key])**2
                 
-        r_proxy = np.sqrt(r_proxy)
+        r_dual = rho_PH * np.sqrt(r_dual_sq)
 
         y_bar = new_y_bar
         eta_bar = new_eta_bar
         v_bar = new_v_bar
         
         history.append({
-            'r_proxy': r_proxy,
+            'r_proxy': r_dual,  # Still output as r_proxy key for compatibility with experiments.py, but it's r_dual
             'iteration': r,
             'r_nac': r_nac,
             'y_bar': dict(y_bar),
-            'eta_bar': eta_bar
+            'eta_bar': eta_bar,
+            'eta_omega': dict(eta_omega),
+            'y_omega': {omega: dict(y_omega[omega]) for omega in y_omega}
         })
         
-        if r_nac <= epsilon and r_proxy <= epsilon:
+        if r_nac <= epsilon and r_dual <= epsilon:
             history[-1]['stopping_reason'] = 'converged'
             break
             
@@ -151,21 +176,14 @@ def run_progressive_hedging(tree, params, rho_PH=1.0, epsilon=1e-3, max_iter=20)
     from model_builder import build_deterministic_equivalent
     import itertools
     
-    delta_fix = 0.1
-    y_hat_base = {k: (1 if y_bar[k] >= 0.5 else 0) for k in params.K}
-    
-    ambiguous = [k for k in params.K if abs(y_bar[k] - 0.5) <= delta_fix]
+    # For small instances, enumerate all combinations
     candidates = []
-    
-    if not ambiguous:
-        candidates.append(y_hat_base)
-    else:
-        permutations = list(itertools.product([0, 1], repeat=len(ambiguous)))
-        for perm in permutations:
-            cand = dict(y_hat_base)
-            for i, k in enumerate(ambiguous):
-                cand[k] = perm[i]
-            candidates.append(cand)
+    permutations = list(itertools.product([0, 1], repeat=len(params.K)))
+    for perm in permutations:
+        cand = {}
+        for i, k in enumerate(params.K):
+            cand[k] = perm[i]
+        candidates.append(cand)
             
     best_cand = None
     best_obj = float('inf')
@@ -184,7 +202,7 @@ def run_progressive_hedging(tree, params, rho_PH=1.0, epsilon=1e-3, max_iter=20)
                 best_cand = cand
                 
     if best_cand is None:
-        y_hat = y_hat_base
+        y_hat = "Binary recovery failed"
     else:
         y_hat = best_cand
         

@@ -19,13 +19,11 @@ def experiment_1_calibration():
     
     # Generate synthetic input F_t (forcing)
     np.random.seed(42)
-    # Simulate delivery vs demand (r_t - q_t)
     r_minus_q = np.random.uniform(0, 100, N)
     
     def simulate_memory(alpha, rho, psi):
         m = np.zeros(N)
         g_alpha, b_coeff, theta = get_l1_coefficients(alpha, N, delta_tau, rho)
-        
         for t in range(1, N):
             F_t = psi * r_minus_q[t]
             if alpha == 1.0:
@@ -35,33 +33,70 @@ def experiment_1_calibration():
                 m[t] = (g_alpha * F_t + past_sum) / (1 + g_alpha * rho)
         return m
         
-    # True memory trajectory
     m_true = simulate_memory(alpha_true, rho_true, psi_true)
     
-    # Add noise to simulate observation
-    m_obs = m_true + np.random.normal(0, 5, N)
+    # Run multiple seeds and noise levels
+    seeds = [42, 100, 200, 300, 400]
+    noise_levels = [2.0, 5.0]
+    results = []
     
-    # Objective function for calibration
-    def loss_function(params):
-        alpha, rho, psi = params
-        if not (0.1 <= alpha <= 1.0 and rho >= 0 and psi >= 0):
-            return 1e9
-        m_pred = simulate_memory(alpha, rho, psi)
-        return np.mean((m_pred - m_obs)**2)
-        
-    # Initial guess
-    x0 = [0.5, 0.5, 1.0]
-    res = scipy.optimize.minimize(loss_function, x0, method='L-BFGS-B', bounds=[(0.1, 1.0), (0.0, 1.0), (0.0, 2.0)])
-    
-    alpha_est, rho_est, psi_est = res.x
+    for noise_std in noise_levels:
+        for s in seeds:
+            np.random.seed(s)
+            m_obs = m_true + np.random.normal(0, noise_std, N)
+            
+            def loss_function(params):
+                alpha, rho, psi = params
+                if not (0.1 <= alpha <= 1.0 and rho >= 0 and psi >= 0):
+                    return 1e9
+                m_pred = simulate_memory(alpha, rho, psi)
+                return np.mean((m_pred - m_obs)**2)
+                
+            def loss_fixed_alpha(params_sub):
+                rho, psi = params_sub
+                if not (rho >= 0 and psi >= 0):
+                    return 1e9
+                m_pred = simulate_memory(1.0, rho, psi)
+                return np.mean((m_pred - m_obs)**2)
+                
+            x0 = [0.5, 0.5, 1.0]
+            res = scipy.optimize.minimize(loss_function, x0, method='L-BFGS-B', bounds=[(0.1, 1.0), (0.0, 1.0), (0.0, 2.0)])
+            
+            x0_fixed = [0.5, 1.0]
+            res_fixed = scipy.optimize.minimize(loss_fixed_alpha, x0_fixed, method='L-BFGS-B', bounds=[(0.0, 1.0), (0.0, 2.0)])
+            
+            alpha_est, rho_est, psi_est = res.x
+            mse_free = res.fun
+            mse_fixed = res_fixed.fun
+            
+            results.append({
+                'seed': s, 'noise': noise_std,
+                'alpha': alpha_est, 'rho': rho_est, 'psi': psi_est,
+                'mse_free': mse_free, 'mse_alpha1': mse_fixed
+            })
+            
+            if s == 42 and noise_std == 5.0:
+                # Save plots for this specific run
+                alpha_plot, rho_plot, psi_plot = alpha_est, rho_est, psi_est
+                m_obs_plot = m_obs
+
     print(f"Target: alpha={alpha_true}, rho={rho_true}, psi={psi_true}")
-    print(f"Estimated: alpha={alpha_est:.3f}, rho={rho_est:.3f}, psi={psi_est:.3f}")
+    import csv
+    with open('computational_validation/results/calibration_results.csv', 'w', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=['seed', 'noise', 'alpha', 'rho', 'psi', 'mse_free', 'mse_alpha1'])
+        writer.writeheader()
+        for r in results:
+            writer.writerow(r)
+            print(f"Noise {r['noise']} Seed {r['seed']}: est_alpha={r['alpha']:.3f}, MSE(free)={r['mse_free']:.2f}, MSE(alpha=1)={r['mse_alpha1']:.2f}")
+
     # Plot 1: Trajectory
     plt.figure(figsize=(6, 4))
     plt.plot(m_true, label='True ($\\alpha=0.8$)', linestyle='--', color='black', linewidth=2)
-    plt.plot(m_obs, label='Observed (Noisy)', marker='o', alpha=0.5, color='gray')
-    m_pred = simulate_memory(alpha_est, rho_est, psi_est)
-    plt.plot(m_pred, label='Estimated', color='blue', linewidth=2)
+    plt.plot(m_obs_plot, label='Observed (Noisy)', marker='o', alpha=0.5, color='gray')
+    m_pred = simulate_memory(alpha_plot, rho_plot, psi_plot)
+    plt.plot(m_pred, label='Estimated (Free $\\alpha$)', color='blue', linewidth=2)
+    m_pred_1 = simulate_memory(1.0, res_fixed.x[0], res_fixed.x[1])
+    plt.plot(m_pred_1, label='Estimated ($\\alpha=1$)', color='red', linestyle=':')
     plt.xlabel('Time Step $t$')
     plt.ylabel('Congestion Memory $m_t$')
     plt.title('Fractional Memory Identification')
@@ -78,13 +113,17 @@ def experiment_1_calibration():
     Z = np.zeros_like(A)
     for i in range(20):
         for j in range(20):
-            Z[i, j] = loss_function([A[i, j], R[i, j], psi_true])
+            # Using the last loss_function context which is fine for the plot shape
+            def loss_surf(a, r, p):
+                m_p = simulate_memory(a, r, p)
+                return np.mean((m_p - m_obs_plot)**2)
+            Z[i, j] = loss_surf(A[i, j], R[i, j], psi_true)
     
     plt.figure(figsize=(6, 4))
     cp = plt.contourf(A, R, np.log10(Z + 1), levels=20, cmap='viridis')
     plt.colorbar(cp, label='$\\log_{10}(\\mathrm{MSE} + 1)$')
     plt.plot(alpha_true, rho_true, 'r*', markersize=15, label='True')
-    plt.plot(alpha_est, rho_est, 'wo', markersize=8, markeredgecolor='k', label='Estimated')
+    plt.plot(alpha_plot, rho_plot, 'wo', markersize=8, markeredgecolor='k', label='Estimated')
     plt.xlabel('Fractional order $\\alpha$')
     plt.ylabel('Dissipation $\\rho$')
     plt.title('Loss slice $L(\\alpha,\\rho,\\psi^\\star)$ at $\\psi^\\star=0.5$')
@@ -93,7 +132,7 @@ def experiment_1_calibration():
     plt.savefig('manuscript/figures/fig_calibration_surface.pdf')
     plt.close()
 
-    return alpha_est, rho_est, psi_est
+    return alpha_plot, rho_plot, psi_plot
 
 def experiment_2_baselines():
     print("--- Experiment 2: Memory Baselines (DE) ---")

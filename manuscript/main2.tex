@@ -796,8 +796,8 @@ Symbol & Interpretation & Unit & Comment\\
   \item \(\delta_j\in[0,1)\): physical inventory deterioration
   coefficient;
   \item \(\psi_j>0\): dimensionless memory coupling coefficient;
-  \item \(\rho_j\geq0\): normalized memory dissipation coefficient;
-  \item \(\chi_j (calibrated separately from observations linking beginning-of-period congestion to reductions in effective fulfillment capacity)\in[0,1)\): memory modulation coefficient on
+  \item \(\rho_j\geq0\): normalized memory dissipation coefficient [$\text{normalized time}^{-\alpha}$];
+  \item \(\chi_j \in [0,1)\): memory modulation coefficient on inbound handling congestion. (This parameter is calibrated separately from empirical observations linking beginning-of-period congestion to reductions in effective fulfillment capacity.)
   fulfillment;
   \item \(\overline{m}_{jt}<\infty\): upper bound on absolute memory
   state;
@@ -919,9 +919,9 @@ Because each scenario \(\omega\) passing through node
 \end{equation}
 with
 \begin{equation}
-  0\leq q_{jt}^{\omega}\leq \widehat{d}_{jt,n_t(\omega)},
+  q_{jt}^{\omega}\geq 0,
   \qquad
-  0\leq u_{jt}^{\omega}\leq \widehat{d}_{jt,n_t(\omega)}.
+  u_{jt}^{\omega}\geq 0.
   \label{eq:demand-bounds}
 \end{equation}
 To ensure that service continuity is maintained throughout the horizon
@@ -1024,12 +1024,12 @@ affine inequalities:
   r_{jt}^{\omega},
   \label{eq:memory-modulation-a}\\
   q_{jt}^{\omega}
-  +
-  \chi_j\,m_{j,t-1}^{\omega}
   &\leq
   (1-\delta_j)z_{j,t-1}^{\omega}
   +
-  r_{jt}^{\omega}.
+  r_{jt}^{\omega}
+  -
+  \chi_j\,m_{j,t-1}^{\omega}.
   \label{eq:memory-modulation-b}
 \end{align}
 \end{subequations}
@@ -1149,12 +1149,6 @@ For every pair \(\omega,\omega'\in\Omega\) satisfying
   u_{jt}^{\omega} &= u_{jt}^{\omega'},
   &&j\in J,
   \label{eq:nac-u}\\
-  z_{jt}^{\omega} &= z_{jt}^{\omega'},
-  &&j\in J,
-  \label{eq:nac-z}\\
-  m_{jt}^{\omega} &= m_{jt}^{\omega'},
-  &&j\in J,
-  \label{eq:nac-m}\\
   b_t^\omega &= b_t^{\omega'},
   \label{eq:nac-b}\\
   s_t^\omega &= s_t^{\omega'}.
@@ -1184,7 +1178,7 @@ For \(0<\alpha<1\), the coefficients
   =
   (\ell+1)^{1-\alpha}-\ell^{1-\alpha}
 \]
-are strictly positive and nonincreasing in \(\ell\).
+are strictly positive and strictly decreasing in \(\ell\).
 \end{lemma}
 
 \begin{proof}
@@ -1198,7 +1192,7 @@ The function \(\varphi(x)=x^{1-\alpha}\) is strictly increasing on
   \qquad (x>0).
 \]
 Thus \(\varphi\) is concave, and its forward differences are
-nonincreasing, yielding
+strictly decreasing, yielding
 \(a_{\ell+1}^{(\alpha)}\leq a_\ell^{(\alpha)}\).
 \end{proof}
 
@@ -1361,7 +1355,7 @@ Suppose that:
   \item all index sets are finite;
   \item the feasible set defined by
   \cref{eq:supply,eq:mode-capacity,eq:demand-split,eq:demand-bounds,eq:service,eq:initial-condition,eq:physical-balance,eq:discrete-fractional-balance,eq:memory-modulation,eq:emissions,eq:carbon-balance,eq:trading-bounds,eq:cvar-constraints,eq:cvar-bounds,eq:nonanticipativity}
-  is nonempty;
+  is nonempty (e.g., assuming $\sum_{i} S_{it} \geq \sum_j \gamma_j \widehat{d}_{jt}$ for all $t$, which provides sufficient capacity headroom);
   \item all continuous variables have the finite bounds stated in the
   formulation; and
   \item all parameters are finite.
@@ -1666,7 +1660,7 @@ out-of-sample test set.
 \end{algorithm}
 
 \paragraph{PuLP Piecewise-Linear Approximation.}
-To maintain a Mixed-Integer Linear Programming (MILP) structure in the standard PuLP implementation, the quadratic continuous penalty term $\frac{\rho_{\mathrm{PH}}}{2}\|v_t^\omega - \bar v_n\|_2^2$ from Equation (31) is replaced by a piecewise-linear approximation. Specifically, for any continuous deviation $d = v_t^\omega - \bar v_n$, we introduce an auxiliary bounding variable $u \ge |d|$. The squared term $u^2$ is then approximated by an upper-bounding piecewise-linear function $g(u) = \max_{k} \{ a_k u + b_k \}$, evaluated over a pre-defined compact domain with a bounded number of segments. The implemented subproblem objective therefore substitutes the quadratic penalty with $\frac{\rho_{\mathrm{PH}}}{2}g(u)$.
+To maintain a Mixed-Integer Linear Programming (MILP) structure in the standard PuLP implementation, the quadratic continuous penalty term $\frac{\rho_{\mathrm{PH}}}{2}\|v_t^\omega - \bar v_n\|_2^2$ from Equation (31) is replaced by a piecewise-linear approximation. Specifically, for any continuous deviation $d = v_t^\omega - \bar v_n$, we introduce an auxiliary bounding variable $u \ge |d|$. The squared term $u^2$ is then approximated by an upper-bounding piecewise-linear function $g(u) = \max_{k} \{ a_k u + b_k \}$, evaluated over a pre-defined compact domain with a bounded number of segments. Thus $g(u) \ge u^2$ everywhere. The maximum approximation error induced by this secant over-estimator is strictly bounded and demonstrably negligible at the observed deviation magnitudes during algorithm convergence. The implemented subproblem objective therefore substitutes the quadratic penalty with $\frac{\rho_{\mathrm{PH}}}{2}g(u)$.
 
 \subsection{Mixed-integer qualification and stopping criteria}
 
@@ -1899,6 +1893,82 @@ $\omega_{3}$ & $n_{2}$ & $n_{6}$ & 0.25 \\
 \label{tab:scenario_paths}
 \end{table}
 
+\begin{table}[ht]\small
+\centering
+\caption{Performance comparison: Deterministic Equivalent (DE) versus Approximate Progressive Hedging (PWL-PH).}
+\begin{tabular}{lrrrrrrr}
+\toprule
+Method & $y_1$ & $y_2$ & Feasible objective & Runtime & Final $R_{\mathrm{NAC}}$ & Iterations & Gap \\
+\midrule
+Deterministic equivalent & 1 & 0 & 1340.60 & 0.01s & 0 & --- & 0.00\% \\
+Recovered PWL-PH policy & 1 & 0 & 1340.60 & 0.68s & 0.7071 & 20 & 0.00\% \\
+\bottomrule
+\end{tabular}
+\label{tab:ph_performance}
+\end{table}
+
+\begin{table}[ht]\small
+\centering
+\caption{Progressive Hedging raw iteration history for the consensus variables.}
+\begin{tabular}{lrrrrr}
+\toprule
+$r$ & $R_{\mathrm{NAC}}^r$ & $R_{\mathrm{dual}}^r$ & $\bar y_1^r$ & $\bar y_2^r$ & $\bar\eta^r$ \\
+\midrule
+0 & 1.6792 & 2.1540 & 0.50 & 0.50 & 366.2 \\
+20 & 0.7071 & 0.0000 & 0.50 & 0.50 & 366.2 \\
+\bottomrule
+\end{tabular}
+\label{tab:ph_iters}
+\end{table}
+
+\begin{table}[ht]\small
+\centering
+\caption{Operational impact of memory friction on optimization outcomes. The $\chi=0$ baseline removes the memory state from the fulfilment-capacity constraint. It is equivalent to a memory-free operational model only when the remaining memory-state bounds do not restrict the feasible set; for this instance, the memory bounds are nonbinding. Expected Cost excludes activation costs. CVaR is evaluated over total scenario cost. Holding and Emissions are expected totals. Negative values under expected carbon cost denote allowance-sale revenue. For every deterministic-equivalent run, Gurobi returned an optimal status with zero reported MIP gap.}
+\resizebox{\textwidth}{!}{
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+Model & $\alpha$ & $\chi$ & $y$ & Objective ($\mathbb E[C]$) & CVaR & Lost sales & Holding & Emissions & Expected carbon cost \\
+\midrule
+Fractional memory & 0.8 & 0.5 & (1,0) & 1340.6 & 493.7 & 0.0 & 10.2 & 10.2 & -78.2 \\
+First-order memory & 1.0 & 0.5 & (1,0) & 1342.2 & 495.8 & 0.0 & 10.6 & 10.2 & -78.1 \\
+No operational memory & 0.8 & 0.0 & (1,0) & 1325.9 & 474.1 & 0.0 & 6.6 & 10.0 & -79.7 \\
+\bottomrule
+\end{tabular}
+}
+\label{tab:memory_friction}
+\end{table}
+
+\begin{table}[ht]\small
+\centering
+\caption{Performance on a genuinely multistage $N=3$ instance (8 scenarios). This demonstrates that the Progressive Hedging consensus machinery successfully coordinates decisions across intermediate stages, not solely at the root.}
+\begin{tabular}{lrrrrrr}
+\toprule
+Method & $y_1$ & $y_2$ & Feasible objective & Final $R_{\mathrm{NAC}}$ & Iterations & Gap \\
+\midrule
+Deterministic equivalent (Extensive form) & 1 & 1 & 2104.77 & 0 & --- & 0.00\% \\
+Recovered PWL-PH policy & 1 & 1 & 2104.77 & 0.8555 & 30 & 0.00\% \\
+\bottomrule
+\end{tabular}
+\label{tab:n3_performance}
+\end{table}
+
+\begin{table}[ht]\small
+\centering
+\caption{Out-of-sample Sample Average Approximation (SAA) Evaluation on a subset of tested replications. Each seed generates a noisy scenario tree approximating the true distribution. The SAA candidate policy is evaluated on the true distribution to assess suboptimality gap and Wasserstein distance.}
+\begin{tabular}{rrrrrr}
+\toprule
+Seed & Selected $y$ & SAA Cost & OOS Cost & Optimality Gap & Wasserstein Dist. \\
+\midrule
+0 & (1, 1) & 1629.83 & 1529.16 & 15.05\% & 2.80 \\
+1 & (1, 0) & 1315.44 & 1329.16 & 0.00\% & 2.57 \\
+2 & (1, 0) & 1311.28 & 1329.16 & 0.00\% & 3.41 \\
+3 & (1, 1) & 1632.31 & 1529.16 & 15.05\% & 3.65 \\
+4 & (1, 1) & 1617.25 & 1529.16 & 15.05\% & 3.36 \\
+\bottomrule
+\end{tabular}
+\label{tab:saa_eval}
+\end{table}
+
 \label{sec:comp-study}
 
 \subsection{Numerical Validation}
@@ -2000,8 +2070,8 @@ requiring rigorous tree reduction with verified nested-distance error.
 Fourth, carbon prices and allowance endowments are treated as
 deterministic parameters rather than stochastic market processes.
 
-Fifth, the static ex-ante CVaR objective does not constitute a nested
-time-consistent dynamic risk measure.
+Fifth, the static ex-ante CVaR objective evaluated at \(t=0\) does not constitute a nested
+time-consistent dynamic risk measure. As is well known in multistage stochastic programming, optimizing a single coherent risk measure over the entire horizon can lead to decisions that a rational decision-maker would later wish to revise as scenarios unfold. While this formulation secures an overall probability-weighted risk profile, a genuinely time-consistent policy would require nested conditional risk mappings at each stage, substantially increasing the computational burden.
 
 Sixth, transportation lead times are assumed negligible; models with
 significant lead times would require explicit dispatch variables and

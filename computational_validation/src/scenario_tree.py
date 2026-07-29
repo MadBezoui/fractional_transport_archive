@@ -47,17 +47,19 @@ class ScenarioTree:
                 'prob': prob
             })
 
-def generate_toy_tree(N=2, J=[1, 2], base_demands={1: 10.0, 2: 15.0}):
+def generate_toy_tree(N=2, J=[1, 2], base_demands={1: 10.0, 2: 15.0}, branching=None):
     """
-    Generates a deterministic toy scenario tree with binary branching per period.
+    Generates a deterministic toy scenario tree.
     N: number of periods
     J: list of customers
     base_demands: base demand for each customer
+    branching: list of branching factors per period (e.g., [3, 2, 2])
     Returns a ScenarioTree object.
     """
+    if branching is None:
+        branching = [2] * N
+        
     node_counter = 0
-    
-    # Root node at t=0, demand is known
     root = Node(node_id=node_counter, t=0, demand={j: base_demands[j] for j in J})
     node_counter += 1
     
@@ -65,22 +67,48 @@ def generate_toy_tree(N=2, J=[1, 2], base_demands={1: 10.0, 2: 15.0}):
     
     for t in range(1, N + 1):
         next_level = []
+        b = branching[t-1] if t-1 < len(branching) else 2
         for parent in current_level:
-            # Branch 1: High demand (+50%)
-            d_high = {j: parent.demand[j] * 1.5 for j in J}
-            n_high = Node(node_id=node_counter, t=t, parent=parent, prob_cond=0.5, demand=d_high)
-            node_counter += 1
-            
-            # Branch 2: Low demand (-50%)
-            d_low = {j: parent.demand[j] * 0.5 for j in J}
-            n_low = Node(node_id=node_counter, t=t, parent=parent, prob_cond=0.5, demand=d_low)
-            node_counter += 1
-            
-            next_level.extend([n_high, n_low])
+            for i in range(b):
+                # Spread demand around base based on branch index
+                # e.g., if b=3: 0.5, 1.0, 1.5
+                factor = 0.5 + (i / max(1, b - 1)) if b > 1 else 1.0
+                d_node = {j: parent.demand[j] * factor for j in J}
+                prob = 1.0 / b
+                n_node = Node(node_id=node_counter, t=t, parent=parent, prob_cond=prob, demand=d_node)
+                node_counter += 1
+                next_level.append(n_node)
         current_level = next_level
         
     root.demand = {}
     return ScenarioTree(root)
+
+def compute_wasserstein_distance(tree, true_mean=12.5, true_std=5.0):
+    """
+    Simple 1D Wasserstein distance proxy between the tree's terminal demand distribution 
+    and a continuous uniform/normal distribution for reporting tree-reduction error.
+    """
+    # Get terminal demands for customer 1
+    demands = [sc['path'][-1].demand[1] for sc in tree.scenarios]
+    probs = [sc['prob'] for sc in tree.scenarios]
+    
+    # Sort for CDF
+    sorted_indices = np.argsort(demands)
+    demands = np.array(demands)[sorted_indices]
+    probs = np.array(probs)[sorted_indices]
+    
+    cdf_tree = np.cumsum(probs)
+    
+    # True distribution (normal approx)
+    x = np.linspace(min(demands)-10, max(demands)+10, 100)
+    from scipy.stats import norm
+    cdf_true = norm.cdf(x, loc=true_mean, scale=true_std)
+    
+    # 1D Wasserstein distance is integral of absolute difference of CDFs
+    # Interpolate tree CDF onto x
+    tree_cdf_interp = np.interp(x, demands, cdf_tree, left=0, right=1)
+    w_dist = np.trapz(np.abs(tree_cdf_interp - cdf_true), x)
+    return w_dist
 
 if __name__ == "__main__":
     tree = generate_toy_tree(N=3)
